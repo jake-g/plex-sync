@@ -242,7 +242,7 @@ class PlexMusic:
             artist = track.get('grandparentTitle', '')
             album = track.get('parentTitle', '')
             year = track.get('parentYear', '')
-            track_info = f"{i+1}. '{title}' by {artist} "
+            track_info = f"{i}. '{title}' by {artist} "
             if album:
                 track_info += f"from {album} "
             if year:

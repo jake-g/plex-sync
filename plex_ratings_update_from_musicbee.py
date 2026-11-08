@@ -221,13 +221,14 @@ def read_musicbee_playlists(
         f"Please verify MUSICBEE_PLAYLISTS_DIR in local_paths.py."
     )
 
-  sync_plex_playlists = {}
-  m3u_files = [
+  merged_keys: Dict[str, List[str]] = {}
+  display_names: Dict[str, str] = {}
+  m3u_files = sorted(
       os.path.join(r, f)
       for r, _, files in os.walk(input_dir)
       for f in files
       if f.lower().endswith(('.m3u', '.m3u8'))
-  ]
+  )
 
   print(f"Found {len(m3u_files)} playlists. Resolving paths...", flush=True)
   ignore_prefixes = tuple(p.lower() for p in MB_PATHS_TO_IGNORE)
@@ -270,21 +271,6 @@ def read_musicbee_playlists(
     counters['Playlist Tracks: Missing'] += missing_count
     counters['Playlist Tracks: Ignored'] += ignored_count
 
-    if len(valid_keys) > MAX_PLAYLIST_SIZE:
-      counters['Playlist: Skipped (Too Large)'] += 1
-      if verbose:
-        print(
-            f"    [Skip] '{playlist_name}' too large: {len(valid_keys)} tracks "
-            f"(Limit: {MAX_PLAYLIST_SIZE})"
-        )
-    elif len(valid_keys) < min_size:
-      if valid_keys:
-        counters['Playlist: Skipped (Too Small)'] += 1
-      else:
-        counters['Playlist: Skipped (Empty/All Ignored)'] += 1
-    else:
-      sync_plex_playlists[playlist_name] = valid_keys
-
     if verbose:
       info = f"'{playlist_name}' -> {len(valid_keys)} found"
       if missing_count > 0:
@@ -296,6 +282,34 @@ def read_musicbee_playlists(
       effective_total = total_tracks - ignored_count
       if effective_total > 5 and (missing_count / effective_total) > 0.2:
         print(f"    [Warn] High missing track count for '{playlist_name}'")
+
+    key = playlist_name.casefold()
+    if key in merged_keys:
+      merged_keys[key] = list(dict.fromkeys(merged_keys[key] + valid_keys))
+      counters['Playlist: Merged Duplicates'] += 1
+      if any(c.isupper() for c in playlist_name):
+        display_names[key] = playlist_name
+    else:
+      merged_keys[key] = list(dict.fromkeys(valid_keys))
+      display_names[key] = playlist_name
+
+  sync_plex_playlists: Dict[str, List[str]] = {}
+  for key, keys in merged_keys.items():
+    playlist_name = display_names[key]
+    if len(keys) > MAX_PLAYLIST_SIZE:
+      counters['Playlist: Skipped (Too Large)'] += 1
+      if verbose:
+        print(
+            f"    [Skip] '{playlist_name}' too large: {len(keys)} tracks "
+            f"(Limit: {MAX_PLAYLIST_SIZE})"
+        )
+    elif len(keys) < min_size:
+      if keys:
+        counters['Playlist: Skipped (Too Small)'] += 1
+      else:
+        counters['Playlist: Skipped (Empty/All Ignored)'] += 1
+    else:
+      sync_plex_playlists[playlist_name] = keys
 
   print(f"Playlist processing finished in {time.time() - t_start:.2f}s.")
   return sync_plex_playlists
@@ -561,8 +575,17 @@ def main():
     print(f"Syncing {len(sync_plex_playlists)} playlists...", flush=True)
     t_pl_sync = time.time()
 
-    # Fetch once for speed
-    existing_playlists_map = {p.title: p for p in plex_music.get_playlists()}
+    existing_playlists_map: Dict[str, Any] = {}
+    for pl in plex_music.get_playlists():
+      cf_key = pl.title.casefold()
+      if cf_key not in existing_playlists_map:
+        existing_playlists_map[cf_key] = pl
+      else:
+        print(f"  [Cleanup] Deleting duplicate Plex playlist '{pl.title}'")
+        if not DRY_RUN:
+          pl.delete()
+        counters['Playlist: Deleted (Duplicate Title)'] += 1
+
     for name, keys in sync_plex_playlists.items():
       if len(keys) > MAX_PLAYLIST_SIZE:
         counters['Playlist: Skipped (Too Large)'] += 1
@@ -573,8 +596,12 @@ def main():
           )
         continue
 
-      existing_pl = existing_playlists_map.get(name)
-      if existing_pl and getattr(existing_pl, 'leafCount', None) == len(keys):
+      existing_pl = existing_playlists_map.get(name.casefold())
+      if (
+          existing_pl
+          and existing_pl.title == name
+          and getattr(existing_pl, 'leafCount', None) == len(keys)
+      ):
         counters['Playlist: Skipped (Track Count Match)'] += 1
         continue
 

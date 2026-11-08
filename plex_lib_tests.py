@@ -128,6 +128,19 @@ class TestPlexMusicUtils(unittest.TestCase):
     # Test not found
     self.assertIsNone(plex_music.get_playlist_id_by_name("Nonexistent"))
 
+  @patch('builtins.print')
+  @patch('plex_lib.PlexServer')
+  def test_display_tracks_starts_at_one(self, mock_plex_server, mock_print):
+    """Verifies display_tracks numbers tracks starting at 1 rather than 2."""
+    mock_plex_server.return_value = MagicMock()
+    plex_music = plex_lib.PlexMusic('http://localhost:32400', 'token')
+    plex_music.display_tracks(
+        [{'title': 'Song A', 'grandparentTitle': 'Artist A'}],
+        show_details=False,
+    )
+    printed = mock_print.call_args[0][0]
+    self.assertTrue(printed.startswith("1. 'Song A'"))
+
 
 if __name__ == "__main__":
   unittest.main()

@@ -240,6 +240,36 @@ class TestReadMusicBeePlaylistsParameterized(unittest.TestCase):
       self.assertEqual(playlists, {})
       self.assertEqual(counters['Playlist: Skipped (Too Small)'], 1)
 
+  def test_merges_duplicate_playlist_names_and_skips_empty(self):
+    """Verifies case/folder duplicate playlists merge and empty ones skip."""
+    with tempfile.TemporaryDirectory() as tmp_dir:
+      dir_a = os.path.join(tmp_dir, 'Year Albums')
+      dir_b = os.path.join(tmp_dir, 'ytmusic')
+      os.makedirs(dir_a)
+      os.makedirs(dir_b)
+
+      t1 = r'B:\Music\Library\Artist\Album\01.flac'
+      t2 = r'B:\Music\Library\Artist\Album\02.flac'
+      with open(os.path.join(dir_a, '2026 albums.m3u'), 'w') as f:
+        f.write(f'{t1}\n')
+      with open(os.path.join(dir_b, '2026 Albums.m3u'), 'w') as f:
+        f.write(f'{t1}\n{t2}\n')
+      with open(os.path.join(dir_a, 'Empty.m3u'), 'w') as f:
+        f.write(r'B:\Music\Unsorted\ignored.flac' + '\n')
+
+      plex_map = {
+          uni.sanitize_path_for_matching(t1): {'ratingKey': '1', 'pc_path': t1},
+          uni.sanitize_path_for_matching(t2): {'ratingKey': '2', 'pc_path': t2},
+      }
+      counters = defaultdict(int)
+      playlists = plex_sync.read_musicbee_playlists(
+          tmp_dir, plex_map, counters, verbose=False, min_size=2
+      )
+
+      self.assertEqual(playlists, {'2026 Albums': ['1', '2']})
+      self.assertEqual(counters['Playlist: Merged Duplicates'], 1)
+      self.assertEqual(counters['Playlist: Skipped (Empty/All Ignored)'], 1)
+
 
 class TestRatingSyncLogic(unittest.TestCase):
   """Tests rating sync conflict resolution between MusicBee and Plex."""

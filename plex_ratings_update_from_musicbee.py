@@ -382,6 +382,40 @@ def check_mb_match_rate(
   return fraction
 
 
+def build_guid_max_mb_rating(
+    plex_map: Dict[str, Dict[str, Any]],
+    mb_lookup: Dict[str, Dict[str, Any]],
+) -> Dict[str, float]:
+  """Computes the maximum MusicBee rating per shared Plex track GUID.
+
+  Plex shares `userRating` and `lastRatedAt` across all tracks in the library
+  that resolve to the same `plex://track/...` metadata GUID (e.g. studio,
+  live, acoustic, or anthology releases of a song). Using the maximum
+  MusicBee rating across sibling tracks prevents lower-rated siblings from
+  overwriting the shared Plex rating or falsely exporting to M3U.
+
+  Args:
+    plex_map: Plex tracks keyed by normalized path.
+    mb_lookup: MusicBee lookup keyed by normalized path.
+
+  Returns:
+    Dictionary mapping Plex track GUID to maximum MusicBee rating (0.0-5.0).
+  """
+  guid_max: Dict[str, float] = {}
+  for plex_key, plex_val in plex_map.items():
+    mb_row = mb_lookup.get(plex_key)
+    if mb_row is None:
+      continue
+    guid = str(plex_val.get('data', {}).get('guid') or '')
+    if not guid.startswith('plex://track/'):
+      continue
+    raw_r = mb_row.get('Rating')
+    m_rating = float(raw_r) if pd.notna(raw_r) else 0.0
+    if m_rating > guid_max.get(guid, 0.0):
+      guid_max[guid] = m_rating
+  return guid_max
+
+
 # =============================================================================
 # MAIN EXECUTION
 # =============================================================================
@@ -465,6 +499,8 @@ def main():
   export_musicbee_playlists = []
   uni.print_section('SYNCING RATINGS')
   check_mb_match_rate(plex_map, mb_lookup)
+  guid_max_mb = build_guid_max_mb_rating(plex_map, mb_lookup)
+  updated_guids: Set[str] = set()
   print(f"Starting Sync... (DRY RUN: {DRY_RUN})")
   t_sync = time.time()
 
@@ -474,6 +510,7 @@ def main():
     plex_data, plex_path = plex_val['data'], plex_val['pc_path']
     track_title = plex_data.get('title', '')
     rating_key = str(plex_val['ratingKey'])
+    guid = str(plex_data.get('guid') or '')
 
     # Metadata Fixes
     if not track_title or track_title.strip().lower() == 'blank':
@@ -510,6 +547,7 @@ def main():
         if pd.notna(mb_track_data['Rating'])
         else 0.0
     )
+    target_m_rating = max(m_rating, guid_max_mb.get(guid, 0.0))
 
     # Cleanup Invalid Plex Ratings
     if p_rating > 0 and (p_rating % 0.5 != 0):
@@ -525,11 +563,11 @@ def main():
       p_rating = 0.0
 
     # Conflict Resolution
-    if abs(p_rating - m_rating) > 0.1:
+    if abs(p_rating - target_m_rating) > 0.1:
       if (
           rating_key in recent_rating_keys
           and p_rating > 0
-          and p_rating > m_rating
+          and p_rating > target_m_rating
           and plex_key not in plex_fix_keys
       ):
         # Plex has a higher/newer rating -> Export M3U for MusicBee import
@@ -542,6 +580,8 @@ def main():
               f"  [Mismatch]: Add {track_title} to rating .m3u "
               f"(Plex: {p_rating} | MB: {m_rating})"
           )
+      elif guid and guid in updated_guids:
+        counters['Ratings Match (Shared GUID)'] += 1
       else:
         # MB is Master -> Overwrite Plex
         tag = (
@@ -549,8 +589,10 @@ def main():
             if plex_key in plex_fix_keys
             else 'MB Trumps'
         )
+        if guid.startswith('plex://track/'):
+          updated_guids.add(guid)
         if not DRY_RUN:
-          plex_music.get_track(rating_key).rate(int(m_rating * 2))
+          plex_music.get_track(rating_key).rate(int(target_m_rating * 2))
           counters[f'Plex Updated ({tag})'] += 1
           time.sleep(PLEX_SLEEP_TIME_S)
         else:
@@ -558,7 +600,7 @@ def main():
           if VERBOSE:
             print(
                 f"  [DRY] MB Overwrite ({tag}): {track_title} "
-                f"(Plex: {p_rating} -> {m_rating})"
+                f"(Plex: {p_rating} -> {target_m_rating})"
             )
     else:
       counters['Ratings Match'] += 1
@@ -644,17 +686,29 @@ def main():
     print(f"{k:<35}: {v}")
 
   # 9. Export Ratings
+  written_fnames: Set[str] = set()
   if export_musicbee_playlists:
     print(f"\nWriting M3U Exports to '{RATING_EXPORT_DIR}'...")
-    if not os.path.exists(RATING_EXPORT_DIR):
-      os.makedirs(RATING_EXPORT_DIR)
+    if not DRY_RUN:
+      os.makedirs(RATING_EXPORT_DIR, exist_ok=True)
     df = pd.DataFrame(export_musicbee_playlists)
     for rating, group in df.groupby('Rating'):
       fname = f"plex_ratings_{rating}.m3u"
-      uni.save_m3u(
-          os.path.join(RATING_EXPORT_DIR, fname), group['Path'].tolist()
-      )
+      written_fnames.add(fname)
+      if not DRY_RUN:
+        uni.save_m3u(
+            os.path.join(RATING_EXPORT_DIR, fname), group['Path'].tolist()
+        )
       print(f"  -> {fname}: {len(group)} tracks")
+  if not DRY_RUN and os.path.isdir(RATING_EXPORT_DIR):
+    for fname in sorted(os.listdir(RATING_EXPORT_DIR)):
+      if (
+          fname.startswith('plex_ratings_')
+          and fname.endswith('.m3u')
+          and fname not in written_fnames
+      ):
+        os.remove(os.path.join(RATING_EXPORT_DIR, fname))
+        print(f"  -> Removed resolved/empty {fname}")
 
   print(f'\nDone in {(time.time() - t_total) / 60:0.1f}m.')
 

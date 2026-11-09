@@ -442,6 +442,25 @@ class TestWhitelistAndFixOverrides(unittest.TestCase):
           self.assertAlmostEqual(frac, (10 - n_matched) / 10)
     self.assertEqual(plex_sync.check_mb_match_rate({}, {}), 0.0)
 
+  def test_build_guid_max_mb_rating(self):
+    """Verifies max MusicBee rating is computed per shared plex://track/ GUID."""
+    shared_guid = 'plex://track/5d07dff1403c6402903a7131'
+    plex_map = {
+        'studio': {'data': {'guid': shared_guid}},
+        'acoustic': {'data': {'guid': shared_guid}},
+        'local_only': {'data': {'guid': 'local://999'}},
+        'unmatched': {'data': {'guid': shared_guid}},
+    }
+    mb_lookup = {
+        'studio': {'Rating': 4.0},
+        'acoustic': {'Rating': 3.5},
+        'local_only': {'Rating': 5.0},
+    }
+    self.assertEqual(
+        plex_sync.build_guid_max_mb_rating(plex_map, mb_lookup),
+        {shared_guid: 4.0},
+    )
+
 
 if __name__ == '__main__':
   unittest.main()

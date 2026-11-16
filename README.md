@@ -13,24 +13,26 @@ This module provides scripts to synchronize track ratings and playlists from a l
 Syncs ratings and playlists from MusicBee to Plex.
 
 - **Features**:
-  - Updates track ratings in Plex based on MusicBee data.
-  - Protects recently rated tracks in Plex from being overwritten (`RECENTLY_RATED_LIMIT`).
-  - Syncs playlists from MusicBee to Plex.
-  - Option to delete small playlists (`MIN_PLAYLIST_SIZE`).
-  - **Dry Run Mode**: See what changes would be made without applying them.
+  - Updates track ratings in Plex based on MusicBee data (propagating max MusicBee rating across shared `plex://track/` GUIDs).
+  - Protects recently rated tracks in Plex from being overwritten (`RECENTLY_RATED_LIMIT`), exporting unscreened conflicts to `../music-sources-unified/m3u/plex_ratings_*.m3u` and auto-removing resolved `.m3u` files.
+  - Excludes already-screened tracks and applies live `ScreenedRating` overrides from the shared `../music-sources-unified/tsvs/screened_tracks.tsv` ledger.
+  - Syncs playlists from MusicBee to Plex and merges case/folder duplicates.
+  - Option to delete small playlists (`MIN_PLAYLIST_SIZE`) and `--dry-run` preview mode.
 - **Usage**:
 
     ```bash
     python plex_ratings_update_from_musicbee.py
+    python plex_ratings_update_from_musicbee.py --dry-run --no-playlists
+    python plex_ratings_update_from_musicbee.py --mark-screened ../music-sources-unified/m3u/plex_ratings_3.0.m3u
     ```
 
 - **Configuration**:
-  - Edit variables in the script to toggle `DRY_RUN`, `SYNC_PLAYLISTS`, etc.
+  - Edit variables in the script or pass CLI flags (`--dry-run`, `--no-playlists`, `--mark-screened`).
 
 ## Shared Library
 
 - `plex_lib.py`: Library for interacting with Plex API (PlexMusic class).
-- `unify_lib.py`: Shared library for path normalization.
+- `../music-sources-unified/unify_lib.py`: Shared library for path normalization and `screened_tracks.tsv` ledger helpers.
 
 ## Authentication
 
@@ -66,10 +68,12 @@ To run the unit tests:
 
 ```bash
 python plex_lib_tests.py
+python plex_ratings_update_from_musicbee_tests.py
 ```
 
 ## Highlight Changelog
 
+- **Nov 2026**: Unified Plex rating conflict overrides into shared `tsvs/screened_tracks.tsv`, added `--mark-screened`, and fixed shared Plex GUID rating ping-pong
 - **May 2026**: Modularized Plex directory with independent tests and CI workflows
 - **Mar 2026**: Added functionality to clean up small playlists
 - **Nov 2025**: Finalized 2-way rating and playlist synchronization between Plex and MusicBee

@@ -377,12 +377,31 @@ class TestWhitelistAndFixOverrides(unittest.TestCase):
   """Tests whitelist duplicate and fix override logic."""
 
   def test_load_plex_fix_keys_contains_normalized_keys(self):
-    """Verifies that PLEX_FIX_PATHS are properly sanitized upon load."""
-    keys = plex_sync.load_plex_fix_keys()
-    self.assertIsInstance(keys, set)
-    self.assertTrue(len(keys) > 0)
-    for k in keys:
-      self.assertEqual(k, uni.sanitize_path_for_matching(k))
+    """Verifies screened_tracks.tsv and PLEX_FIX_PATHS load sanitized keys."""
+    with tempfile.TemporaryDirectory() as tmp:
+      scr_tsv = os.path.join(tmp, 'screened_tracks.tsv')
+      uni.append_screened_tracks(
+          paths=[
+              r"B:\Music\Library\The Standells\Dirty Water\03 - Comin’.mp3"
+          ],
+          bucket='plex_ratings_3.0.m3u',
+          date_str='2026-11-15',
+          repo_dir=tmp,
+          tsv_path=scr_tsv,
+      )
+      with patch.object(
+          plex_sync,
+          'PLEX_FIX_PATHS',
+          [r'B:\Music\Unsorted\Extra\01 - Legacy Fix.flac'],
+      ):
+        keys = plex_sync.load_plex_fix_keys(screened_tsv_path=scr_tsv)
+      self.assertEqual(len(keys), 2)
+      for k in keys:
+        self.assertEqual(k, uni.sanitize_path_for_matching(k))
+      straight = (
+          r"B:\Music\Library\The Standells\Dirty Water\03 - Comin'.mp3"
+      )
+      self.assertIn(uni.sanitize_path_for_matching(straight), keys)
 
   def test_is_whitelisted_matches_known_whitelist(self):
     """Verifies whitelist check correctly allows whitelisted albums."""

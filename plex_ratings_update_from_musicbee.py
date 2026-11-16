@@ -84,9 +84,13 @@ MUSICBEE_LIBRARY_TSV = os.path.join(ASSETS_DIR, 'musicbee_library.tsv')
 MUSICBEE_INBOX_TSV = os.path.join(ASSETS_DIR, 'musicbee_inbox.tsv')
 
 
-def load_plex_fix_keys() -> Set[str]:
-  """Loads normalized path keys from hardcoded PLEX_FIX_PATHS."""
-  return {uni.sanitize_path_for_matching(p) for p in PLEX_FIX_PATHS}
+def load_plex_fix_keys(
+    screened_tsv_path: Optional[str] = None,
+) -> Set[str]:
+  """Loads sanitized keys from `screened_tracks.tsv` and `PLEX_FIX_PATHS`."""
+  keys = {uni.sanitize_path_for_matching(p) for p in PLEX_FIX_PATHS}
+  keys |= uni.load_screened_sanitized_keys(screened_tsv_path)
+  return keys
 
 
 # =============================================================================
@@ -482,17 +486,18 @@ def main():
   mb_df = uni.ingest_musicbee_db_assets(
       MUSICBEE_LIBRARY_TSV, MUSICBEE_INBOX_TSV, save_tsv=False
   )
+  uni.apply_screened_rating_overrides(mb_df)
   mb_df['Path_Norm'] = mb_df['Path'].apply(uni.sanitize_path_for_matching)
   mb_df = uni.mb_standardize_ratings(mb_df)
   mb_lookup = build_mb_path_lookup(mb_df)
   print(f'Loaded {len(mb_df)} tracks in {time.time() - t_mb:.2f}s.')
 
-  # Load Hardcoded Plex Fix Overrides
+  # Load Shared Screened Ledger & Plex Fix Overrides
   plex_fix_keys = load_plex_fix_keys()
   if plex_fix_keys:
     print(
-        f'Loaded {len(plex_fix_keys)} hardcoded ignore keys from '
-        f'PLEX_FIX_PATHS.'
+        f'Loaded {len(plex_fix_keys)} screened/fix keys from '
+        f'screened_tracks.tsv.'
     )
 
   # 6. Main Sync Loop (Ratings & Likes)
@@ -728,7 +733,16 @@ if __name__ == '__main__':
       action='store_true',
       help='Skip playlist synchronization.',
   )
+  parser.add_argument(
+      '--mark-screened',
+      action='append',
+      default=[],
+      help='Append M3U paths to shared tsvs/screened_tracks.tsv before sync.',
+  )
   args = parser.parse_args()
+  for scr_m3u in args.mark_screened:
+    added = uni.append_screened_m3u(scr_m3u)
+    print(f'Marked {added} new screened tracks from {scr_m3u}')
   if args.dry_run:
     DRY_RUN = True
   if args.no_playlists:
